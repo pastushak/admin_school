@@ -1812,9 +1812,14 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
   {
     const used = new Set();
     for (const x of rows) for (const c of x.cells) if (c && c[0] && !["Р", "X"].includes(c[0])) used.add(c[0]);
-    if (used.size) {
+    // «Р» без годин (день без уроків за розкладом) — пояснюємо лише в табелі педпрацівників і лише якщо такий є
+    const emptyR = !staff && rows.some(x => x.cells.some(c => c && c[0] === "Р" && (c[1] === "" || c[1] == null)));
+    if (used.size || emptyR) {
       const cn = Object.fromEntries((opt.codes || []).map(c => [c.code, c]));
-      const txt = [...used].sort().map(c => `${c}${cn[c]?.num ? " (" + String(cn[c].num).padStart(2, "0") + ")" : ""} — ${cn[c]?.name || c}`).join("; ");
+      const parts = [];
+      if (emptyR) parts.push("Р — робочий день; Р без годин — робочий день без уроків за розкладом (інша педагогічна робота)");
+      parts.push(...[...used].sort().map(c => `${c}${cn[c]?.num ? " (" + String(cn[c].num).padStart(2, "0") + ")" : ""} — ${cn[c]?.name || c}`));
+      const txt = parts.join("; ");
       merge(`A${r}:BB${r}`, `Умовні позначення: ${txt}.`, { size: 10, h: "left", wrap: true });
       ws.getRow(r).height = txt.length > 220 ? 30 : 16;
       r += 2;
