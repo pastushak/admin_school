@@ -134,6 +134,11 @@
   table.sheet td.sum { padding: 2px 6px; font-variant-numeric: tabular-nums; background: #fafbfd; min-width: 38px; }
   table.sheet td.sum.first { border-left: 2px solid var(--line); }
   table.sheet tr.changed td.nm { box-shadow: inset 4px 0 0 #c58a00; }
+  /* дні після дати поданого табеля — план за розкладом */
+  table.sheet thead th.plan { background: #fff8e1; color: #8a5a00; }
+  table.sheet td.d.plan:not(.x):not(.tn):not(.abs) { background: #fffdf3; }
+  table.sheet td.d.plan .c, table.sheet td.d.plan .h { opacity: .6; }
+  .closed-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   table.sheet tfoot td { position: sticky; bottom: 0; background: #f6f8fb; font-weight: 500; padding: 6px 4px; z-index: 2; }
   table.sheet tfoot td.nm { z-index: 3; }
   .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--ink-soft); margin: 8px 0 0; }
@@ -259,6 +264,7 @@
         <span><i style="background:#fff;box-shadow:inset 0 0 0 2px #c58a00"></i>ручна правка</span>
         <span><b style="color:var(--ok)">n+k</b> — заміни</span>
         <span><i style="background:repeating-linear-gradient(135deg,#fff,#fff 3px,#e5e8ec 3px,#e5e8ec 6px)"></i>поза періодом роботи</span>
+        <span><i style="background:#fff8e1"></i>план — дні після дати поданого табеля</span>
         <span>Клацніть клітинку, щоб змінити її вручну.</span>
       </div>
     </div>
@@ -636,10 +642,25 @@ const S = {
   role: null, ym: null, sheet: "ped",   // ym: { y, m }; sheet: ped | staff
   holidays: [],
   settings: null, codes: [], teachers: [], rows: [], weeks: [], calendar: [], tariff: [],
-  absences: [], subs: [], overrides: [], sheets: [],
+  absences: [], subs: [], overrides: [], sheets: [], closes: [],
   res: null, tab: "sheet"
 };
 const canEdit = () => S.role === "deputy";
+// Закритий місяць: після подання (і коригуючого) дані місяця не змінюються, доки місяць не відкрити
+const monthKey = () => `${isoDate(S.ym.y, S.ym.m, 1)}|${S.sheet}`;
+const closeOf = (monthIso, sheet) => (S.closes || []).find(c => c.month === monthIso && c.sheet === sheet) || null;
+const isClosed = () => !!(S.ym && closeOf(isoDate(S.ym.y, S.ym.m, 1), S.sheet));
+const canEditMonth = () => canEdit() && !isClosed();
+// Закриті місяці, які зачіпає період «з … по …» (для неявок, що виходять за межі місяця)
+function closedTouched(from, to) {
+  return (S.closes || []).filter(c => c.sheet === S.sheet && c.month <= to &&
+    isoDate(+c.month.slice(0, 4), +c.month.slice(5, 7), new Date(Date.UTC(+c.month.slice(0, 4), +c.month.slice(5, 7), 0)).getUTCDate()) >= from)
+    .map(c => `${MONTHS[+c.month.slice(5, 7) - 1].toLowerCase()} ${c.month.slice(0, 4)}`);
+}
+function okClosed(from, to) {
+  const t = closedTouched(from, to);
+  return !t.length || confirm(`Цей період зачіпає закритий місяць (${t.join(", ")}). Зміни потраплять у вже поданий табель.\n\nВсе одно зберегти?`);
+}
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const errBox = t => `<div class="msg err">${esc(t)}</div>`;
 function showMsg(id, text, type) { const el = document.getElementById(id); el.textContent = text; el.className = "msg " + (type || ""); }
@@ -718,6 +739,10 @@ async function loadStatic() {
   }
   [S.settings, S.codes, S.teachers, S.rows, S.weeks] = q.map(x => x.data);
   S.holidays = (q[5].data || []).map(x => x.day);
+  // закриті місяці (таблиця з tabel_stage6.sql; якщо її ще немає — усі місяці відкриті)
+  const cq = await sb.from("ts_month_close").select("*");
+  S.closes = cq.error ? [] : cq.data;
+  S.closeTable = !cq.error;
   // тарифікація (якщо модуль є і доступний) — навантаження вчителів і ставки посад
   const tq = await Promise.all([
     sb.from("tariff_period").select("id, on_date"),
@@ -826,8 +851,30 @@ function renderMonthStatus() {
   if (!last) { el.innerHTML = mid ? `<span class="badge info">подано проміжний по ${mid.to_day}-е</span>` : `<span class="badge warn">ще не подано</span>`; return; }
   const d = currentDiff();
   const n = d.changed.length + d.added.length + d.removed.length;
+  const cl = closeOf(isoDate(S.ym.y, S.ym.m, 1), S.sheet);
+  const btn = !canEdit() || !S.closeTable ? "" : cl
+    ? ` <button class="btn" onclick="openMonth()" title="Дозволити зміни в цьому місяці (напр., для ще одного коригуючого)">🔓 Відкрити місяць</button>`
+    : ` <button class="btn" onclick="closeMonth()" title="Заборонити зміни в поданому місяці">🔒 Закрити місяць</button>`;
   el.innerHTML = `<span class="badge ok" title="Останній поданий: ${esc(last.kind)} від ${uaDate(last.fill_date)}">подано ${uaDate(last.fill_date)}</span> ` +
-    (n ? `<span class="badge err" title="Після подання змінилися рядки — потрібен коригуючий табель">змінено рядків: ${n}</span>` : `<span class="badge info">без змін</span>`);
+    (n ? `<span class="badge err" title="Після подання змінилися рядки — потрібен коригуючий табель">змінено рядків: ${n}</span>` : `<span class="badge info">без змін</span>`) +
+    (cl ? ` <span class="badge info" title="Закрито ${new Date(cl.closed_at).toLocaleString("uk-UA")}">🔒 закрито</span>` : "") + btn;
+}
+async function closeMonth() {
+  const d = currentDiff();
+  const n = d ? d.changed.length + d.added.length + d.removed.length : 0;
+  const msg = `Закрити ${MONTHS[S.ym.m - 1].toLowerCase()} ${S.ym.y}${S.sheet === "staff" ? " (персонал)" : ""}?\n\n` +
+    `Після закриття в цьому місяці не можна змінювати клітинки, неявки й заміни; неявки з інших місяців, що його зачіпають, — лише з попередженням. ` +
+    `Відкрити місяць можна будь-коли.` + (n ? `\n\nУвага: після останнього подання змінено рядків: ${n} — коригуючий табель ще не подано.` : "");
+  if (!confirm(msg)) return;
+  const { error } = await sb.from("ts_month_close").insert({ month: isoDate(S.ym.y, S.ym.m, 1), sheet: S.sheet }).select();
+  if (error) { alert(error.message); return; }
+  await reload(true);
+}
+async function openMonth() {
+  if (!confirm(`Відкрити ${MONTHS[S.ym.m - 1].toLowerCase()} ${S.ym.y} для змін? Після правок подайте коригуючий табель і знову закрийте місяць.`)) return;
+  const { error } = await sb.from("ts_month_close").delete().match({ month: isoDate(S.ym.y, S.ym.m, 1), sheet: S.sheet });
+  if (error) { alert(error.message); return; }
+  await reload(true);
 }
 
 // =====================================================================
@@ -847,12 +894,13 @@ function renderSheet() {
     <div class="stat"><b>${tn[0]} / ${fmtH(tn[1])}</b><span>з них ТН: дн / год</span></div>`;
 
   const iss = res.issues;
-  document.getElementById("issues").innerHTML = iss.length ? `<div class="card" style="padding:10px 16px;">
+  const closedNote = isClosed() ? `<div class="msg warn closed-bar">🔒 Місяць закрито — клітинки, неявки й заміни за цей місяць змінювати не можна.${canEdit() ? ` <button class="btn" onclick="openMonth()">Відкрити місяць</button>` : ""}</div>` : "";
+  document.getElementById("issues").innerHTML = closedNote + (iss.length ? `<div class="card" style="padding:10px 16px;">
       <b style="font-weight:500;">Перевірка: ${iss.filter(i => i.level === "err").length} помилок, ${iss.filter(i => i.level === "warn").length} попереджень${iss.some(i => i.level === "info") ? `, ${iss.filter(i => i.level === "info").length} зауважень` : ""}</b>
       ${iss.filter(i => i.level !== "info").map(i => `<div class="issue ${i.level}"><b>${i.level === "err" ? "✕" : "!"}</b><span>${esc(i.text)}</span></div>`).join("")}
       ${iss.some(i => i.level === "info") ? `<details style="margin-top:4px;"><summary style="cursor:pointer;font-size:13px;color:var(--ink-soft);">Розклад і тарифікація: ${iss.filter(i => i.level === "info").length} (тарифікація — середнє за рік; у колонці «Навантаження» — за тарифікацією)</summary>
         ${iss.filter(i => i.level === "info").map(i => `<div class="issue info"><b>i</b><span>${esc(i.text)}</span></div>`).join("")}</details>` : ""}
-    </div>` : "";
+    </div>` : "");
 
   if (!res.rows.length) {
     document.getElementById("sheet-area").innerHTML = `<p class="hint" style="padding:16px;">У цьому табелі за місяць немає жодного рядка. Додайте працівників у вкладці «Працівники і графік».</p>`;
@@ -860,8 +908,12 @@ function renderSheet() {
   }
   const d = currentDiff();
   const changedSet = new Set(d ? [...d.changed, ...d.added] : []);
+  // дні після дати останнього поданого табеля (якщо подано в цьому ж місяці) — це ще план
+  const last = lastSheet();
+  const planFrom = last && last.fill_date.slice(0, 7) === isoDate(S.ym.y, S.ym.m, 1).slice(0, 7) ? last.fill_date : null;
+  const isPlan = day => planFrom && day.iso > planFrom;
   let h = `<table class="sheet"><thead><tr><th class="nm">ПІБ, посада</th>`;
-  for (const day of res.days) h += `<th class="${day.work ? "" : "we"}" title="${day.note ? esc(day.note) : ""}">${day.d}<br>${WD_SHORT[day.wd]}</th>`;
+  for (const day of res.days) h += `<th class="${[day.work ? "" : "we", isPlan(day) ? "plan" : ""].join(" ").trim()}" title="${isPlan(day) ? "план: після подання " + uaDate(planFrom) + " — перевірте перед коригуючим" : (day.note ? esc(day.note) : "")}">${day.d}<br>${WD_SHORT[day.wd]}</th>`;
   const staff = S.sheet === "staff";
   h += `<th class="first" title="Відпрацьовано днів">Дн</th><th title="Відпрацьовано годин (з замінами)">Год</th>` +
        (staff ? `<th title="З них нічних годин">Ніч</th><th title="З них у святкові дні">Св</th>` : `<th title="Заміни, год">Зам</th>`) +
@@ -872,7 +924,8 @@ function renderSheet() {
     r.cells.forEach((c, k) => {
       const t = cellText(c);
       const cl = ["d", c.src === "out" ? "out" : "", c.c === "X" ? "x" : "", c.c === "ТН" ? "tn" : "",
-                  c.src === "abs" && c.c !== "ТН" ? "abs" : "", c.src === "ovr" ? "ovr" : "", c.k ? "zam" : ""].filter(Boolean).join(" ");
+                  c.src === "abs" && c.c !== "ТН" ? "abs" : "", c.src === "ovr" ? "ovr" : "", c.k ? "zam" : "",
+                  isPlan(res.days[k]) ? "plan" : ""].filter(Boolean).join(" ");
       h += `<td class="${cl}" onclick="openCell(event, ${r.row.id}, ${k})"><span class="c">${esc(t.c) || "&nbsp;"}</span><span class="h">${t.c === "X" ? "&nbsp;" : esc(t.h) || "&nbsp;"}</span></td>`;
     });
     const tnr = r.tot.g.AZ || [0, 0];
@@ -900,7 +953,7 @@ function openCell(ev, rowId, k) {
   let src = SRC_TEXT[cell.src];
   if (cell.src === "abs") src += `: ${cell.abs.code} ${uaDate(cell.abs.date_from)}–${uaDate(cell.abs.date_to)}${cell.abs.doc_no ? ", № " + cell.abs.doc_no : ""}`;
   if (cell.k) src += `; заміни +${fmtH(cell.k)} год`;
-  const ed = canEdit();
+  const ed = canEditMonth();
   pop.innerHTML = `
     <h4>${esc(r.name)}, ${uaDate(day.iso)} (${WD_SHORT[day.wd]})${day.holiday ? " · святковий" : ""}</h4>
     <div class="src">${esc(r.position)}<br>Зараз: <b>${esc(cell.c || "порожньо")}${cell.h != null ? " · " + fmtH(cell.h) + " год" : ""}</b> — ${esc(src)}</div>
@@ -975,7 +1028,7 @@ function vacationSick() {
 }
 function renderAbsences() {
   const area = document.getElementById("abs-area");
-  const ed = canEdit();
+  const ed = canEditMonth();
   const sheetRows = S.rows.filter(r => (r.sheet || "ped") === S.sheet);
   const firstT = sheetRows.length ? [...sheetRows].sort((a, b) => teacherName(a.teacher_id).localeCompare(teacherName(b.teacher_id), "uk"))[0].teacher_id : null;
   let h = `<h2>Неявки за ${MONTHS[S.ym.m - 1].toLowerCase()} ${S.ym.y}</h2>
@@ -1045,6 +1098,7 @@ async function addAbsence() {
                 date_from: v("ab-f"), date_to: v("ab-to"), doc_no: v("ab-doc").trim() || null, note: v("ab-note").trim() || null,
                 weekdays: wds.length && wds.length < 7 ? wds : null };
   if (!row.date_from || !row.date_to || row.date_to < row.date_from) { showMsg("ab-msg", "Перевірте дати: «по» не може бути раніше за «з».", "err"); return; }
+  if (!okClosed(row.date_from, row.date_to)) return;
   const { error } = await sb.from("ts_absence").insert(row).select();
   if (error) { showMsg("ab-msg", error.message, "err"); return; }
   await reload();
@@ -1054,12 +1108,15 @@ async function saveAbs(id, field, value) {
   const a = S.absences.find(x => x.id === id);
   const nf = field === "date_from" ? value : a.date_from, nt = field === "date_to" ? value : a.date_to;
   if (!nf || !nt || nt < nf) { alert("«По» не може бути раніше за «з»."); renderAbsences(); return; }
+  if (!okClosed(nf < a.date_from ? nf : a.date_from, nt > a.date_to ? nt : a.date_to)) { renderAbsences(); return; }
   const { error } = await sb.from("ts_absence").update(patch).eq("id", id).select();
   if (error) { alert(error.message); return; }
   await reload();
 }
 async function delAbs(id) {
   if (!confirm("Видалити цю неявку?")) return;
+  const a = S.absences.find(x => x.id === id);
+  if (a && !okClosed(a.date_from, a.date_to)) return;
   const { error } = await sb.from("ts_absence").delete().eq("id", id);
   if (error) { alert(error.message); return; }
   await reload();
@@ -1073,7 +1130,7 @@ function allRowOptions(sel) {
 }
 function renderSubs() {
   const area = document.getElementById("zam-area");
-  const ed = canEdit();
+  const ed = canEditMonth();
   const subs = sheetSubs();
   const byRow = {};
   for (const s of subs) byRow[s.row_id] = (byRow[s.row_id] || 0) + Number(s.hours);
@@ -1206,6 +1263,8 @@ async function addPfu(no) {
   const list = (S.pfuMissing || []).filter(x => !no || x.ln.no === no);
   if (!list.length) return;
   const rows = list.map(({ ln, t }) => ({ teacher_id: t.id, row_id: null, code: "ТН", date_from: ln.from, date_to: ln.to, doc_no: ln.no, note: "з ПФУ: " + ln.status }));
+  const t = closedTouched(rows.reduce((a, x) => x.date_from < a ? x.date_from : a, "9999"), rows.reduce((a, x) => x.date_to > a ? x.date_to : a, "0000"));
+  if (t.length && !confirm(`Ці ЛН зачіпають закритий місяць (${t.join(", ")}). Після внесення там знадобиться коригуючий табель — місяць доведеться відкрити.\n\nВсе одно додати?`)) return;
   const { error } = await sb.from("ts_absence").insert(rows).select();
   if (error) { alert(error.message); return; }
   await reload();
@@ -1373,6 +1432,7 @@ async function delRow(id) {
 // =====================================================================
 async function submitSheet() {
   if (!canEdit()) return;
+  if (isClosed()) { alert("Місяць закрито. Щоб подати ще один табель, спершу відкрийте місяць."); return; }
   const kind = document.getElementById("exp-kind").value, fill = document.getElementById("exp-date").value;
   if (!fill) { alert("Вкажіть дату заповнення."); return; }
   const toDay = kind === "проміжний" ? readToDay() : null;
@@ -1546,6 +1606,9 @@ function renderHelp() {
         Оберіть <b>«коригуючий»</b>: у файл потраплять лише змінені рядки. Потім знову зафіксуйте як поданий.</li>
       <li><b>Уточнюючий</b> — повний табель з позначкою «уточнюючий» (наприклад, коли змін багато).</li>
       <li><b>Проміжний</b> — табель за частину місяця («по число», напр. 15) під аванс. Після кінця місяця — уточнюючий за весь місяць.</li>
+      <li><b>Щомісячний порядок.</b> До 20 числа — звичайний табель за весь місяць (дні після дати подання позначаються як «план»).
+        1 числа — якщо є «змінено рядків», коригуючий: у ньому змінені клітинки й підсумки виділено жовтим, а під таблицею — перелік змін.
+        Після цього <b>«🔒 Закрити місяць»</b>: дані місяця вже не зміняться випадково. Для ще однієї правки — «🔓 Відкрити місяць».</li>
     </ol>
     <h3>Обслуговуючий персонал</h3>
     <p>Перемикач «Табель» угорі. Для персоналу графік — тиждень з позначкою «0 = вихідний» (тоді в дні без годин стоїть X)
@@ -1606,6 +1669,41 @@ function weekendDays(y, m, nDays, rows) {
     out[d] = wd >= 5 || allOff;
   }
   return out;
+}
+
+// Коригуючий табель: заливка змінених клітинок і перелік змін під таблицею
+const CHANGED_FILL = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFEB84" } };
+function prevRows(opt) { return opt.prev ? new Map(opt.prev.rows.map(r => [r.row_id, r])) : null; }
+function cellChanged(prevMap, x, d) {
+  if (!prevMap) return false;
+  const p = prevMap.get(x.row_id);
+  if (!p) return true;
+  const a = p.cells[d - 1] || ["", ""], b = x.cells[d - 1] || ["", ""];
+  return a[0] !== b[0] || a[1] !== b[1];
+}
+function totChanged(prevMap, x, key) {
+  if (!prevMap) return false;
+  const p = prevMap.get(x.row_id);
+  if (!p) return true;
+  const r = v => Math.round((Number(v) || 0) * 100) / 100;
+  return r(p.tot?.[key]) !== r(x.tot?.[key]);
+}
+// «Зміни порівняно з табелем від …: ПІБ (посада) — 10.09: Р 4 → ТН 4; …; відпрацьовано 18 дн / 84 год → 15 дн / 73 год»
+function changesText(prevMap, rows, opt, m) {
+  if (!prevMap) return "";
+  const show = c => { const [k, h] = c || ["", ""]; return (k || "·") + (h && h !== "X" ? " " + h : ""); };
+  const fh = v => String(Math.round((Number(v) || 0) * 10) / 10).replace(".", ",");
+  const parts = rows.map(x => {
+    const p = prevMap.get(x.row_id);
+    const who = `${x.name}${x.name_note ? " " + x.name_note : ""} (${x.position})`;
+    if (!p) return `${who} — новий рядок`;
+    const days = [];
+    x.cells.forEach((c, i) => { if (cellChanged(prevMap, x, i + 1)) days.push(`${pad2(i + 1)}.${pad2(m)}: ${show(p.cells[i])} → ${show(c)}`); });
+    const tot = ["days", "hours", "absDays"].some(k => totChanged(prevMap, x, k))
+      ? `; відпрацьовано ${p.tot.days} дн / ${fh(p.tot.hours)} год → ${x.tot.days} дн / ${fh(x.tot.hours)} год` : "";
+    return `${who} — ${days.join("; ") || "змінено підсумки"}${tot}`;
+  });
+  return `Зміни порівняно з табелем від ${uaDate(opt.prevDate)} (виділено жовтим): ${parts.join(". ")}.`;
 }
 
 /* Будує книгу Excel.
@@ -1677,6 +1775,7 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
   };
   // вихідні (сб, нд) і святкові дні — стовпці залито кольором, клітинки порожні (без X)
   const nonWork = weekendDays(y, m, nDays, rows);
+  const prevMap = prevRows(opt);
   const r1 = v => v ? Math.round(v * 10) / 10 : null;
 
   // ---------- шапка ----------
@@ -1786,7 +1885,7 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
     for (let d = 1; d <= 31; d++) {
       const L = DAY_COL(d);
       let c = x.cells[d - 1];
-      const fill = nonWork[d] ? WEEKEND_FILL : undefined;
+      const fill = cellChanged(prevMap, x, d) ? CHANGED_FILL : nonWork[d] ? WEEKEND_FILL : undefined;
       if (fill && c && c[0] === "X") c = null;          // у вихідний — лише заливка, без X
       if (one) {
         let v = null;
@@ -1798,14 +1897,16 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
       }
     }
     const t = x.tot;
-    merge(R2("AK"), t.days || null, { size: 9, border: true });
-    merge(R2("AL"), r1(t.hours), { size: 9, border: true });
-    merge(R2("AM"), r1(t.zam), { size: 9, border: true });
+    const tf = k => totChanged(prevMap, x, k) ? CHANGED_FILL : undefined;
+    merge(R2("AK"), t.days || null, { size: 9, border: true, fill: tf("days") });
+    merge(R2("AL"), r1(t.hours), { size: 9, border: true, fill: tf("hours") });
+    merge(R2("AM"), r1(t.zam), { size: 9, border: true, fill: tf("zam") });
     merge(R2("AN"), r1(t.night), { size: 9, border: true });
     merge(R2("AO"), r1(t.eve), { size: 9, border: true });
     merge(R2("AP"), r1(t.hol), { size: 9, border: true });
     for (const c of ["AQ", "AR"]) merge(R2(c), null, { border: true });
     sumCell(`AS${r}`, t.absDays); if (!one) sumCell(`AS${r + 1}`, r1(t.absHours), 8);
+    if (tf("absDays") || tf("absHours")) for (let k = 0; k <= span; k++) ws.getCell(`AS${r + k}`).fill = CHANGED_FILL;
     for (const g of GROUPS) {
       const v = t.g[g];
       sumCell(`${g}${r}`, v ? v[0] : null); if (!one) sumCell(`${g}${r + 1}`, v ? r1(v[1]) : null, 8);
@@ -1834,6 +1935,16 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
   for (const g of GROUPS) { const v = T.g[g]; sumCell(`${g}${r}`, v ? v[0] : null, 8); if (!one) sumCell(`${g}${r + 1}`, v ? r1(v[1]) : null, 8); }
   merge(RR("BB"), null, { border: true });
   r += span + 2;
+
+  // ---------- коригуючий: перелік змін ----------
+  {
+    const txt = changesText(prevMap, rows, opt, m);
+    if (txt) {
+      merge(`A${r}:BB${r}`, txt, { size: 10, h: "left", v: "top", wrap: true });
+      ws.getRow(r).height = Math.min(400, 15 * Math.ceil(txt.length / 230) + 4);
+      r += 2;
+    }
+  }
 
   // ---------- умовні позначення (лише коди, що є в цьому табелі) ----------
   {
@@ -1918,6 +2029,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   const lastCol = C.zam;
   // неробочі дні: субота, неділя або день, у який у всіх рядках X / порожньо (святковий за календарем)
   const nonWork = weekendDays(y, m, nDays, rows);
+  const prevMap = prevRows(opt);
 
   // ---------- шапка ----------
   const prefix = { "коригуючий": "КОРИГУЮЧИЙ ", "уточнюючий": "УТОЧНЮЮЧИЙ ", "проміжний": "ПРОМІЖНИЙ " }[opt.kind] || "";
@@ -1969,15 +2081,16 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
       const absence = code && !["Р", "X", "РС", "РВ"].includes(code);
       const out = code === "" && !nonWork[d];          // поза періодом роботи (прийом / звільнення / після «по»)
       if (absence) used.add(code);
-      cell(r, C.d(d), absence ? code : null, { border: true, size: 8, fill: nonWork[d] ? WE : out ? OUT : undefined });
+      cell(r, C.d(d), absence ? code : null, { border: true, size: 8, fill: cellChanged(prevMap, x, d) ? CHANGED_FILL : nonWork[d] ? WE : out ? OUT : undefined });
     }
     const t = x.tot || {};
     const fact = (t.hours || 0) - (t.zam || 0), miss = t.absHours || 0, zam = t.zam || 0;
     T.days += t.days || 0; T.fact += fact; T.miss += miss; T.zam += zam;
-    cell(r, C.days, t.days || null, { border: true, bold: true, size: 9 });
-    cell(r, C.fact, r1(fact), { border: true, size: 9 });
-    cell(r, C.miss, r1(miss), { border: true, size: 9 });
-    cell(r, C.zam, r1(zam), { border: true, size: 9 });
+    const tf = k => totChanged(prevMap, x, k) ? CHANGED_FILL : undefined;
+    cell(r, C.days, t.days || null, { border: true, bold: true, size: 9, fill: tf("days") });
+    cell(r, C.fact, r1(fact), { border: true, size: 9, fill: tf("hours") || tf("zam") });
+    cell(r, C.miss, r1(miss), { border: true, size: 9, fill: tf("absHours") });
+    cell(r, C.zam, r1(zam), { border: true, size: 9, fill: tf("zam") });
     r++;
   });
   merge(r, 1, r, C.d(nDays), "РАЗОМ:", { border: true, bold: true, h: "right", size: 10 });
@@ -1987,6 +2100,14 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   cell(r, C.miss, r1(T.miss), { border: true, bold: true, size: 9 });
   cell(r, C.zam, r1(T.zam), { border: true, bold: true, size: 9 });
   r += 2;
+  {
+    const txt = changesText(prevMap, rows, opt, m);
+    if (txt) {
+      merge(r, 1, r, lastCol, txt, { size: 9, h: "left", v: "top", wrap: true });
+      ws.getRow(r).height = Math.min(400, 13 * Math.ceil(txt.length / 200) + 4);
+      r += 2;
+    }
+  }
 
   // ---------- умовні позначення, примітка, підпис ----------
   const cn = Object.fromEntries((opt.codes || []).map(c => [c.code, c]));
@@ -2029,13 +2150,14 @@ async function exportXlsx() {
   if (kind === "проміжний" && !toDay) return;
   const res = toDay ? computeMonth(S.ym.y, S.ym.m, S, { sheet: S.sheet, toDay }) : S.res;
   const snap = toDay ? makeSnapshot(res, {}) : currentSnapshot();
-  let only = null;
+  let only = null, prev = null;
   if (kind === "коригуючий") {
     const last = lastSheet();
     if (!last) { alert("Коригуючий табель порівнює з поданим, а табель за цей місяць ще не фіксувався як поданий.\n\nЯкщо основний табель подавали поза застосунком, спершу зафіксуйте поточний стан… або сформуйте «уточнюючий»."); return; }
     const d = diffSnapshots(last.snapshot, snap);
     only = [...d.changed, ...d.added];
     if (!only.length) { alert("Після останнього подання змін немає — коригуючий табель не потрібен."); return; }
+    prev = { snap: last.snapshot, date: last.fill_date };
   }
   const errs = res.issues.filter(i => i.level === "err").length;
   if (errs && !confirm(`У перевірці ${errs} помилок. Все одно сформувати файл?`)) return;
@@ -2043,19 +2165,21 @@ async function exportXlsx() {
   const lost = hiddenHours(res);
   if (lost && confirm(`За цей місяць є ${lost}, а скорочена форма цих колонок не показує.\n\nСформувати табель за цей місяць у повній формі? (Скасувати — лишити скорочену.)`)) form = "full";
   try {
-    const wb = buildWorkbook(ExcelJS, snap, only, { kind, fillDate: fill, settings: S.settings, form, codes: S.codes });
+    const wb = buildWorkbook(ExcelJS, snap, only, { kind, fillDate: fill, settings: S.settings, form, codes: S.codes,
+                                                    prev: prev?.snap, prevDate: prev?.date });
     await downloadWorkbook(wb, fileName(kind, S.ym, S.sheet, toDay));
   } catch (e) { console.error(e); alert("Не вдалося сформувати файл: " + e.message); }
 }
 async function exportSnapshot(id) {
   const s = S.sheets.find(x => x.id === id);
   if (!s) return;
-  let only = null;
+  let only = null, prev = null;
   if (s.kind === "коригуючий") {   // коригуючий — лише рядки, змінені відносно попереднього знімка
-    const prev = S.sheets.filter(x => x.created_at < s.created_at && x.kind !== "проміжний").at(-1);
+    prev = S.sheets.filter(x => x.created_at < s.created_at && x.kind !== "проміжний").at(-1);
     if (prev) { const d = diffSnapshots(prev.snapshot, s.snapshot); only = [...d.changed, ...d.added]; }
   }
-  const wb = buildWorkbook(ExcelJS, s.snapshot, only, { kind: s.kind, fillDate: s.fill_date, settings: S.settings, codes: S.codes });
+  const wb = buildWorkbook(ExcelJS, s.snapshot, only, { kind: s.kind, fillDate: s.fill_date, settings: S.settings, codes: S.codes,
+                                                        prev: prev?.snapshot, prevDate: prev?.fill_date });
   await downloadWorkbook(wb, fileName(s.kind, S.ym, s.sheet, s.to_day));
 }
 if (typeof module !== "undefined") module.exports = { buildWorkbook, buildWorkbookDev };
