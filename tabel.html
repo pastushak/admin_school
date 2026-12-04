@@ -365,6 +365,19 @@ function absenceFor(absences, row, iso, wd) {
   return best;
 }
 
+/* Тижневі години за розкладом у І і ІІ семестрах навчального року, до якого належить дата.
+   І семестр — графік, чинний на 15 грудня; ІІ — графік, чинний на 15 березня, якщо його внесено з 1 січня або пізніше.
+   Повертає { s1, s2 } (s2 = null, поки графіка ІІ семестру немає) або null для змінного графіка. */
+function semesterLoads(weeks, rowId, iso) {
+  const y = +iso.slice(0, 4), m = +iso.slice(5, 7), Y = m >= 9 ? y : y - 1;
+  const sum = w => w.hours.reduce((a, x) => a + num(x), 0);
+  const w1 = weekFor(weeks, rowId, `${Y}-12-15`);
+  if (!w1 || w1.kind !== "week") return null;
+  const w2 = weekFor(weeks, rowId, `${Y + 1}-03-15`);
+  const s2 = w2 && w2.kind === "week" && w2.valid_from >= `${Y + 1}-01-01` ? sum(w2) : null;
+  return { s1: sum(w1), s2 };
+}
+
 /* Тарифікація на дату: останній знімок з on_date ≤ дата.
    tariff: [{ on_date, t: { teacher_id: { teach, club, pos: [{ name, rate }] } } }] */
 function tariffFor(tariff, teacherId, iso) {
@@ -459,8 +472,22 @@ function computeMonth(y, m, data, opt = {}) {
         const pl = tf.pos.find(x => p.startsWith(x.name) || x.name.startsWith(p));
         if (pl) { if (rate == null) rate = pl.rate; load = null; }
       }
-      if ((/гурт/.test(p) || /^вчител/.test(p)) && graphLoad != null && load != null && Math.abs(graphLoad - load) >= 1)
-        issues.push({ level: "info", text: `${who}: у графіку ${fmtH(graphLoad)} год/тиж, за тарифікацією ${fmtH(load)}.` });
+      if ((/гурт/.test(p) || /^вчител/.test(p)) && load != null) {
+        const sv = semesterLoads(data.weeks || [], row.id, last);
+        if (sv) {
+          const r2 = x => Math.round(x * 100) / 100;
+          if (sv.s2 == null) {
+            // ІІ семестру ще немає: тарифікація — середнє за рік, отже в ІІ семестрі має бути 2 × тарифікація − І семестр
+            const need = r2(2 * load - sv.s1);
+            if (Math.abs(sv.s1 - load) >= 0.01)
+              issues.push({ level: "info", text: `${who}: І семестр за розкладом ${fmtH(sv.s1)} год/тиж, за тарифікацією ${fmtH(load)} (середнє за рік) — у ІІ семестрі має бути ${fmtH(need)} год/тиж.` });
+          } else {
+            const avg = r2((sv.s1 + sv.s2) / 2);
+            if (Math.abs(avg - load) >= 0.01)
+              issues.push({ level: "info", text: `${who}: І семестр ${fmtH(sv.s1)}, ІІ семестр ${fmtH(sv.s2)} год/тиж — середнє ${fmtH(avg)}, а за тарифікацією ${fmtH(load)}.` });
+          }
+        }
+      }
     } else if ((data.tariff || []).some(t => t.on_date <= last) && sheet === "ped" && /^вчител/i.test(row.position || ""))
       issues.push({ level: "info", text: `${who}: немає в тарифікації — навантаження взято з графіка.` });
     out.push({ row, name: tName[row.teacher_id] || "?", position: row.position, rate, load, cells, tot });
@@ -595,7 +622,7 @@ function parsePfu(text) {
 }
 
 if (typeof module !== "undefined") module.exports = { posLabel, fmtRate, monthDays, weekFor, schedFor, absenceFor, computeMonth, cellText, vacationEnd, overlapDays, addDaysIso,
-  makeSnapshot, diffSnapshots, diffDays, normName, parsePfu, isoDate, uaDate, fmtH, MONTHS, GROUPS, tariffFor, buildTariff };
+  makeSnapshot, diffSnapshots, diffDays, normName, parsePfu, isoDate, uaDate, fmtH, MONTHS, GROUPS, tariffFor, buildTariff, semesterLoads };
 </script>
 
 <!-- =================================================================
@@ -823,7 +850,7 @@ function renderSheet() {
   document.getElementById("issues").innerHTML = iss.length ? `<div class="card" style="padding:10px 16px;">
       <b style="font-weight:500;">Перевірка: ${iss.filter(i => i.level === "err").length} помилок, ${iss.filter(i => i.level === "warn").length} попереджень${iss.some(i => i.level === "info") ? `, ${iss.filter(i => i.level === "info").length} зауважень` : ""}</b>
       ${iss.filter(i => i.level !== "info").map(i => `<div class="issue ${i.level}"><b>${i.level === "err" ? "✕" : "!"}</b><span>${esc(i.text)}</span></div>`).join("")}
-      ${iss.some(i => i.level === "info") ? `<details style="margin-top:4px;"><summary style="cursor:pointer;font-size:13px;color:var(--ink-soft);">Графік і тарифікація: ${iss.filter(i => i.level === "info").length} розбіжностей (у табелі навантаження — за тарифікацією)</summary>
+      ${iss.some(i => i.level === "info") ? `<details style="margin-top:4px;"><summary style="cursor:pointer;font-size:13px;color:var(--ink-soft);">Розклад і тарифікація: ${iss.filter(i => i.level === "info").length} (тарифікація — середнє за рік; у колонці «Навантаження» — за тарифікацією)</summary>
         ${iss.filter(i => i.level === "info").map(i => `<div class="issue info"><b>i</b><span>${esc(i.text)}</span></div>`).join("")}</details>` : ""}
     </div>` : "";
 
