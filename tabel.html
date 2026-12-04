@@ -1568,6 +1568,18 @@ const BORDER = { top: THIN, left: THIN, bottom: THIN, right: THIN };
 function colNum(letter) { let n = 0; for (const ch of letter) n = n * 26 + ch.charCodeAt(0) - 64; return n; }
 function colLetter(n) { let s = ""; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 const DAY_COL = d => colLetter(5 + d);     // день 1 → F
+// Заливка вихідних і святкових стовпців (блакитна, як у табелі Департаменту)
+const WEEKEND_FILL = { type: "pattern", pattern: "solid", fgColor: { argb: "FF9DC3E6" } };
+// Неробочі дні місяця: субота, неділя або день, коли в усіх рядках X / порожньо (святковий за календарем)
+function weekendDays(y, m, nDays, rows) {
+  const out = {};
+  for (let d = 1; d <= nDays; d++) {
+    const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+    const allOff = rows.length > 0 && rows.every(x => !x.cells[d - 1] || ["X", ""].includes(x.cells[d - 1][0]));
+    out[d] = wd >= 5 || allOff;
+  }
+  return out;
+}
 
 /* Будує книгу Excel.
    snap — знімок (makeSnapshot), rowsToShow — масив row_id (null — усі),
@@ -1620,18 +1632,24 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
     c.font = { name: XF, size: o.size || 11, bold: !!o.bold };
     c.alignment = { horizontal: o.h || "center", vertical: o.v || "middle", wrapText: !!o.wrap, textRotation: o.rot || 0, shrinkToFit: !!o.shrink };
     if (o.border) c.border = BORDER;
+    if (o.fill) c.fill = o.fill;
     return c;
   };
   const merge = (range, value, o = {}) => {
     const [a, b] = range.split(":");
     if (a !== b) ws.mergeCells(range);
     cell(a, value, o);
-    if (o.border) {   // рамка на всіх клітинках об'єднання
+    if (o.border || o.fill) {   // рамка й заливка на всіх клітинках об'єднання
       const ca = colNum(a.match(/[A-Z]+/)[0]), cb = colNum(b.match(/[A-Z]+/)[0]);
       const ra = +a.match(/\d+/)[0], rb = +b.match(/\d+/)[0];
-      for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) ws.getCell(`${colLetter(c)}${r}`).border = BORDER;
+      for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) {
+        if (o.border) ws.getCell(`${colLetter(c)}${r}`).border = BORDER;
+        if (o.fill) ws.getCell(`${colLetter(c)}${r}`).fill = o.fill;
+      }
     }
   };
+  // вихідні (сб, нд) і святкові дні — стовпці залито кольором, клітинки порожні (без X)
+  const nonWork = weekendDays(y, m, nDays, rows);
   const r1 = v => v ? Math.round(v * 10) / 10 : null;
 
   // ---------- шапка ----------
@@ -1669,7 +1687,7 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
   merge("E10:E22", "Ставка / Навантаження", { ...hb, size: 12, rot: 90 });
   merge("F10:AJ10", one ? "Відмітки про явки та неявки за числами місяця (годин; для неявок — код)"
                         : "Відмітки про явки та неявки за числами місяця (годин)", { ...hb, size: 12 });
-  for (let d = 1; d <= 31; d++) merge(`${DAY_COL(d)}11:${DAY_COL(d)}22`, d <= nDays ? pad2(d) : null, { ...hb, size: 11 });
+  for (let d = 1; d <= 31; d++) merge(`${DAY_COL(d)}11:${DAY_COL(d)}22`, d <= nDays ? pad2(d) : null, { ...hb, size: 11, fill: nonWork[d] ? WEEKEND_FILL : undefined });
   merge("AK10:AP10", "Відпрацьовано за місяць", { ...hb, size: 11 });
   merge("AK11:AK22", "днів", { ...hb, rot: 90 });
   merge("AL11:AP11", "годин", hb);
@@ -1740,14 +1758,16 @@ function buildWorkbook(ExcelJSLib, snap, rowsToShow, opt) {
     } else merge(R2("E"), rmode === "rate" ? rateTxt(x.rate) : loadTxt(x.load), { size: 8, border: true });
     for (let d = 1; d <= 31; d++) {
       const L = DAY_COL(d);
-      const c = x.cells[d - 1];
+      let c = x.cells[d - 1];
+      const fill = nonWork[d] ? WEEKEND_FILL : undefined;
+      if (fill && c && c[0] === "X") c = null;          // у вихідний — лише заливка, без X
       if (one) {
         let v = null;
         if (c) v = c[0] === "Р" ? (hourVal(c[1]) ?? "Р") : (c[0] || null);
-        cell(`${L}${r}`, v, { size: 8, border: true });
+        cell(`${L}${r}`, v, { size: 8, border: true, fill });
       } else {
-        cell(`${L}${r}`, c ? c[0] || null : null, { size: 8, border: true });
-        cell(`${L}${r + 1}`, c ? hourVal(c[1]) : null, { size: 8, border: true });
+        cell(`${L}${r}`, c ? c[0] || null : null, { size: 8, border: true, fill });
+        cell(`${L}${r + 1}`, c ? hourVal(c[1]) : null, { size: 8, border: true, fill });
       }
     }
     const t = x.tot;
@@ -1843,7 +1863,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   const W = { 1: 4, 2: 24, 3: 20, 4: 6.5 };
   for (let c = 1; c <= C.zam; c++) ws.getColumn(c).width = W[c] || (c >= D0 && c < D0 + 31 ? 3.4 : 6.5);
   for (let k = nDays + 1; k <= 31; k++) ws.getColumn(C.d(k)).hidden = true;
-  const WE = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE4DCF0" } };   // вихідні / святкові
+  const WE = WEEKEND_FILL;                                                           // вихідні / святкові
   const OUT = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEFEFEF" } };  // поза періодом роботи
   const cell = (r, c, v, o = {}) => {
     const x = ws.getCell(r, c);
@@ -1865,12 +1885,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   const r1 = v => v ? Math.round(v * 10) / 10 : null;
   const lastCol = C.zam;
   // неробочі дні: субота, неділя або день, у який у всіх рядках X / порожньо (святковий за календарем)
-  const nonWork = {};
-  for (let d = 1; d <= nDays; d++) {
-    const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
-    const allOff = rows.length && rows.every(x => !x.cells[d - 1] || ["X", ""].includes(x.cells[d - 1][0]));
-    nonWork[d] = wd >= 5 || allOff;
-  }
+  const nonWork = weekendDays(y, m, nDays, rows);
 
   // ---------- шапка ----------
   const prefix = { "коригуючий": "КОРИГУЮЧИЙ ", "уточнюючий": "УТОЧНЮЮЧИЙ ", "проміжний": "ПРОМІЖНИЙ " }[opt.kind] || "";
