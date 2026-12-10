@@ -2074,7 +2074,8 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
     cell(r, C.pos, x.position, { border: true, h: "left", size: 8, wrap: true });
     const teach = /^вчител|гурт/i.test(x.position || "");
     const loadV = teach ? (x.load ? Math.round(x.load * 10) / 10 : null)
-                        : (x.rate != null ? Number(Math.round(x.rate * 100) / 100) : null);   // адміністрація, персонал — ставка
+                        : x.rate != null ? Number(Math.round(x.rate * 100) / 100)              // адміністрація, персонал — ставка
+                        : x.load ? Math.round(x.load * 10) / 10 : null;                       // погодинні посади (тьютор) — год/тиж за графіком
     cell(r, C.load, loadV, { border: true, bold: true, size: 9 });
     for (let d = 1; d <= nDays; d++) {
       const c = x.cells[d - 1] || ["", ""];
