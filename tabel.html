@@ -2054,7 +2054,8 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   merge(10, C.name, 11, C.name, "Прізвище, ім'я, по батькові", hb);
   merge(10, C.pos, 11, C.pos, "Посада", hb);
   merge(10, C.load, 11, C.load, staff ? "Ставка" : "Наванта-ження, год/тиж (ставка)", { ...hb, rot: 90, size: 8 });
-  merge(10, C.d(1), 10, C.d(nDays), "Відмітки про неявки за числами місяця (порожньо — явка)", hb);
+  merge(10, C.d(1), 10, C.d(nDays), staff ? "Відмітки про неявки за числами місяця (порожньо — явка)"
+    : "Години уроків за розкладом за числами місяця (n+k — з них k год заміни; порожньо — інша педагогічна робота; коди — неявки)", hb);
   for (let d = 1; d <= nDays; d++) cell(11, C.d(d), d, { ...hb, fill: nonWork[d] ? WE : undefined });
   merge(10, C.days, 11, C.days, "Дні виходу", { ...hb, rot: 90 });
   merge(10, C.fact, 11, C.fact, "Фактично відпрацьовано, год", { ...hb, rot: 90, size: 8 });
@@ -2081,7 +2082,9 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
       const absence = code && !["Р", "X", "РС", "РВ"].includes(code);
       const out = code === "" && !nonWork[d];          // поза періодом роботи (прийом / звільнення / після «по»)
       if (absence) used.add(code);
-      cell(r, C.d(d), absence ? code : null, { border: true, size: 8, fill: cellChanged(prevMap, x, d) ? CHANGED_FILL : nonWork[d] ? WE : out ? OUT : undefined });
+      // учителі: години уроків за розкладом («n» або «n+k» із замінами); інші — лише заміни, якщо є
+      const hrs = !absence && !staff && code !== "X" && c[1] && (teach || String(c[1]).includes("+")) ? c[1] : null;
+      cell(r, C.d(d), absence ? code : hrs, { border: true, size: 8, shrink: true, fill: cellChanged(prevMap, x, d) ? CHANGED_FILL : nonWork[d] ? WE : out ? OUT : undefined });
     }
     const t = x.tot || {};
     const fact = (t.hours || 0) - (t.zam || 0), miss = t.absHours || 0, zam = t.zam || 0;
@@ -2112,8 +2115,10 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   // ---------- умовні позначення, примітка, підпис ----------
   const cn = Object.fromEntries((opt.codes || []).map(c => [c.code, c]));
   const legend = [...used].sort().map(c => `${c}${cn[c]?.num ? " (" + String(cn[c].num).padStart(2, "0") + ")" : ""} — ${cn[c]?.name || c}`).join("; ");
-  merge(r, 1, r, lastCol, `Умовні позначення: ${legend ? legend + "; " : ""}порожня клітинка в робочий день — явка на роботу; виділено — вихідні та святкові дні.`, { size: 9, h: "left", wrap: true });
-  ws.getRow(r).height = legend.length > 120 ? 28 : 16;
+  const legendTail = staff ? "порожня клітинка в робочий день — явка на роботу; виділено — вихідні та святкові дні."
+    : "число в клітинці — кількість уроків за розкладом; n+k — n уроків за розкладом і k год заміщення відсутніх працівників; порожня клітинка в робочий день — явка, інша педагогічна (для адміністрації — посадова) робота без уроків; виділено — вихідні та святкові дні.";
+  merge(r, 1, r, lastCol, `Умовні позначення: ${legend ? legend + "; " : ""}${legendTail}`, { size: 9, h: "left", wrap: true });
+  ws.getRow(r).height = (legend.length + legendTail.length) > 200 ? 28 : 16;
   r++;
   merge(r, 1, r, lastCol, "Фактично відпрацьовано — години за розкладом у дні явки; пропущено — години за розкладом у дні неявки; заміни — години заміщення відсутніх працівників (за наказами).", { size: 9, h: "left", wrap: true });
   ws.getRow(r).height = 16;
