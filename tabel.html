@@ -472,13 +472,13 @@ function computeMonth(y, m, data, opt = {}) {
     const who = `${tName[row.teacher_id] || "?"} (${row.position})`;
     if (tf) {
       const p = String(row.position || "").toLowerCase().trim();
-      if (/гурт/.test(p)) load = tf.club || null;
+      if (/гурт|тьютор/.test(p)) load = tf.club || null;
       else if (/^вчител/.test(p)) load = tf.teach || null;
       else {
         const pl = tf.pos.find(x => p.startsWith(x.name) || x.name.startsWith(p));
         if (pl) { if (rate == null) rate = pl.rate; load = null; }
       }
-      if ((/гурт/.test(p) || /^вчител/.test(p)) && load != null) {
+      if ((/гурт|тьютор/.test(p) || /^вчител/.test(p)) && load != null) {
         const sv = semesterLoads(data.weeks || [], row.id, last);
         if (sv) {
           const r2 = x => Math.round(x * 100) / 100;
@@ -2072,7 +2072,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
     cell(r, C.no, i + 1, { border: true, size: 9 });
     cell(r, C.name, `${x.name}${x.name_note ? " " + x.name_note : ""}`, { border: true, h: "left", size: 9, wrap: true });
     cell(r, C.pos, x.position, { border: true, h: "left", size: 8, wrap: true });
-    const teach = /^вчител|гурт/i.test(x.position || "");
+    const teach = /^вчител|гурт|тьютор/i.test(x.position || "");
     const loadV = teach ? (x.load ? Math.round(x.load * 10) / 10 : null)
                         : x.rate != null ? Number(Math.round(x.rate * 100) / 100)              // адміністрація, персонал — ставка
                         : x.load ? Math.round(x.load * 10) / 10 : null;                       // погодинні посади (тьютор) — год/тиж за графіком
