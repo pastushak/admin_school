@@ -2067,10 +2067,20 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   let r = 12;
   const used = new Set();
   const T = { days: 0, fact: 0, miss: 0, zam: 0 };
-  rows.forEach((x, i) => {
+  // Рядки однієї людини (кілька посад) — одним блоком: № і ПІБ об'єднані, посади підрядками
+  // (спершу посада за ставкою, далі вчитель, далі гурток / тьютор). № — як в основному табелі.
+  const rankPos = x => /^вчител/i.test(x.position || "") ? 1 : /гурт|тьютор/i.test(x.position || "") ? 2 : 0;
+  const groupRows = rs => {
+    const order = [], by = new Map();
+    rs.forEach(x => { const k = x.teacher_id ?? "r" + x.row_id; if (!by.has(k)) { by.set(k, []); order.push(k); } by.get(k).push(x); });
+    return order.map(k => by.get(k).slice().sort((p, q) => rankPos(p) - rankPos(q)));
+  };
+  const blockNo = new Map();
+  groupRows(snap.rows).forEach((b, i) => b.forEach(x => blockNo.set(x.row_id, i + 1)));
+  groupRows(rows).forEach(block => {
+   const r0 = r;
+   block.forEach(x => {
     ws.getRow(r).height = 27;
-    cell(r, C.no, snap.rows.indexOf(x) + 1, { border: true, size: 9 });   // № як в основному табелі (і в коригуючому)
-    cell(r, C.name, `${x.name}${x.name_note ? " " + x.name_note : ""}`, { border: true, h: "left", size: 9, wrap: true });
     cell(r, C.pos, x.position, { border: true, h: "left", size: 8, wrap: true });
     const teach = /^вчител|гурт|тьютор/i.test(x.position || "");
     const loadV = teach ? (x.load ? Math.round(x.load * 10) / 10 : null)
@@ -2098,6 +2108,10 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
     cell(r, C.miss, r1(miss), { border: true, size: 9, fill: tf("absHours") });
     cell(r, C.zam, r1(zam), { border: true, size: 9, fill: tf("zam") });
     r++;
+   });
+   const x0 = block[0], main = block.find(x => x.name_note) || x0;
+   merge(r0, C.no, r - 1, C.no, blockNo.get(x0.row_id), { border: true, size: 9 });
+   merge(r0, C.name, r - 1, C.name, `${x0.name}${main.name_note ? " " + main.name_note : ""}`, { border: true, h: "left", size: 9, wrap: true });
   });
   merge(r, 1, r, C.d(nDays), "РАЗОМ:", { border: true, bold: true, h: "right", size: 10 });
   cell(r, C.load, null, { border: true });
