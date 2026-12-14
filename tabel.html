@@ -2115,7 +2115,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   });
   merge(r, 1, r, C.d(nDays), "РАЗОМ:", { border: true, bold: true, h: "right", size: 10 });
   cell(r, C.load, null, { border: true });
-  cell(r, C.days, T.days || null, { border: true, bold: true, size: 9 });
+  cell(r, C.days, null, { border: true });   // сума днів не має сенсу (людино-дні, посади однієї людини — двічі)
   cell(r, C.fact, null, { border: true });
   cell(r, C.miss, r1(T.miss), { border: true, bold: true, size: 9 });
   cell(r, C.zam, r1(T.zam), { border: true, bold: true, size: 9 });
