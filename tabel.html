@@ -2104,7 +2104,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
     T.days += t.days || 0; T.fact += fact; T.miss += miss; T.zam += zam;
     const tf = k => totChanged(prevMap, x, k) ? CHANGED_FILL : undefined;
     cell(r, C.days, t.days || null, { border: true, bold: true, size: 9, fill: tf("days") });
-    cell(r, C.fact, r1(fact), { border: true, size: 9, fill: tf("hours") || tf("zam") });
+    cell(r, C.fact, null, { border: true, size: 9 });   // фактичні години не рахуються (у днях годин немає) — колонку заповнює бухгалтерія
     cell(r, C.miss, r1(miss), { border: true, size: 9, fill: tf("absHours") });
     cell(r, C.zam, r1(zam), { border: true, size: 9, fill: tf("zam") });
     r++;
@@ -2116,7 +2116,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   merge(r, 1, r, C.d(nDays), "РАЗОМ:", { border: true, bold: true, h: "right", size: 10 });
   cell(r, C.load, null, { border: true });
   cell(r, C.days, T.days || null, { border: true, bold: true, size: 9 });
-  cell(r, C.fact, r1(T.fact), { border: true, bold: true, size: 9 });
+  cell(r, C.fact, null, { border: true });
   cell(r, C.miss, r1(T.miss), { border: true, bold: true, size: 9 });
   cell(r, C.zam, r1(T.zam), { border: true, bold: true, size: 9 });
   r += 2;
@@ -2137,7 +2137,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   merge(r, 1, r, lastCol, `Умовні позначення: ${legend ? legend + "; " : ""}${legendTail}`, { size: 9, h: "left", wrap: true });
   ws.getRow(r).height = (legend.length + legendTail.length) > 200 ? 28 : 16;
   r++;
-  merge(r, 1, r, lastCol, "Фактично відпрацьовано — години за розкладом у дні явки; пропущено — години за розкладом у дні неявки; заміни — години заміщення відсутніх працівників (за наказами).", { size: 9, h: "left", wrap: true });
+  merge(r, 1, r, lastCol, "Дні виходу — дні явки на роботу; пропущено — уроки за розкладом у дні неявки; заміни — години заміщення відсутніх працівників (за наказами).", { size: 9, h: "left", wrap: true });
   ws.getRow(r).height = 16;
   r += 2;
   const respPos = staff ? (st.responsible_position_staff || st.responsible_position) : st.responsible_position;
