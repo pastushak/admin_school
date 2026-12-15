@@ -2055,7 +2055,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   merge(10, C.pos, 11, C.pos, "Посада", hb);
   merge(10, C.load, 11, C.load, staff ? "Ставка" : "Наванта-ження, год/тиж (ставка)", { ...hb, rot: 90, size: 8 });
   merge(10, C.d(1), 10, C.d(nDays), staff ? "Відмітки про неявки за числами місяця (порожньо — явка)"
-    : "Відмітки про неявки за числами місяця (порожньо — явка; ТН/5 — код неявки / пропущено уроків; +k — год заміни)", hb);
+    : "Відмітки про неявки за числами місяця (порожньо — явка; ТН/5 — код неявки / пропущено уроків; ЗП2 — год заміщення)", hb);
   for (let d = 1; d <= nDays; d++) cell(11, C.d(d), d, { ...hb, fill: nonWork[d] ? WE : undefined });
   merge(10, C.days, 11, C.days, "Дні виходу", { ...hb, rot: 90 });
   merge(10, C.fact, 11, C.fact, "Фактично відпрацьовано, год", { ...hb, rot: 90, size: 8 });
@@ -2096,7 +2096,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
       // лише відхилення: неявка — «ТН/5» (в учителів — пропущено уроків за розкладом), заміна — «+k»; явка — порожньо
       const h = String(c[1] || "");
       const lost = teach && !staff && /^\d+([.,]\d+)?$/.test(h) && Number(h.replace(",", ".")) > 0 ? h : "";
-      const zamK = !absence && !staff && h.includes("+") ? "+" + h.split("+")[1] : null;
+      const zamK = !absence && !staff && h.includes("+") ? "ЗП" + h.split("+")[1] : null;   // заміна — як у директорки: «ЗП2»
       cell(r, C.d(d), absence ? (lost ? `${code}/${lost}` : code) : zamK, { border: true, size: 8, shrink: true, fill: cellChanged(prevMap, x, d) ? CHANGED_FILL : nonWork[d] ? WE : out ? OUT : undefined });
     }
     const t = x.tot || {};
@@ -2133,7 +2133,7 @@ function buildWorkbookDev(ExcelJSLib, snap, rowsToShow, opt) {
   const cn = Object.fromEntries((opt.codes || []).map(c => [c.code, c]));
   const legend = [...used].sort().map(c => `${c}${cn[c]?.num ? " (" + String(cn[c].num).padStart(2, "0") + ")" : ""} — ${cn[c]?.name || c}`).join("; ");
   const legendTail = staff ? "порожня клітинка в робочий день — явка на роботу; виділено — вихідні та святкові дні."
-    : "код/число (напр. ТН/5) — неявка і кількість уроків за розкладом, пропущених у цей день; +k — k год заміщення відсутніх працівників; порожня клітинка в робочий день — явка на роботу; виділено — вихідні та святкові дні.";
+    : "код/число (напр. ТН/5) — неявка і кількість уроків за розкладом, пропущених у цей день; ЗП з числом (напр. ЗП2) — заміщення відсутнього працівника, кількість годин (погодинна оплата); порожня клітинка в робочий день — явка на роботу; виділено — вихідні та святкові дні.";
   merge(r, 1, r, lastCol, `Умовні позначення: ${legend ? legend + "; " : ""}${legendTail}`, { size: 9, h: "left", wrap: true });
   ws.getRow(r).height = (legend.length + legendTail.length) > 200 ? 28 : 16;
   r++;
